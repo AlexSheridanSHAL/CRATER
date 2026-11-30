@@ -32,7 +32,15 @@ docker run -it --net=host \
         -e https_proxy=http://127.0.0.1:3128 \
         -v ${STATE_DIR}:/data \
         hydration:custom
-        
+
+shal160@HydronUbuntu:~/Hydron/Sim$ docker build -t hydration:custom . 
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+unable to prepare context: unable to evaluate symlinks in Dockerfile path: lstat /home/shal160/Hydron/Sim/Dockerfile: no such file or directory
+shal160@HydronUbuntu:~/Hydron/Sim$ 
+
         
 Run docker: ./config/run_config_generation.sh && ./run_simtb.sh leo_kepler_10sats --des <tag>
 
