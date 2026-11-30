@@ -1,65 +1,17 @@
-shal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ ls config/generation_scripts/scenarios/ && head -n 60 config/files/scenarios/leo_kepler_10sats.json
-__pycache__                  generate_leo_2plane_22sats.py  generate_leo_kepler_full2planes.py
-all_esa_testcases.py         generate_leo_c_252sats.py      generate_multi_layer_leo_meo_ring.py
-generate_geo_ivory_3sats.py  generate_leo_kepler_10sats.py  one_link.py
-{
- "data_model_version": "15.0.0",
- "scenario": {
-  "name": "HydRON-DS E#1",
-  "start": "2028-07-01T08:00:00",
-  "end": "2028-07-02T08:00:01",
-  "time_stepping": 30,
-  "adaptive_capabilities": false,
-  "constellations": [
-   {
-    "name": "t2",
-    "variant": "delta",
-    "altitude": 550.0,
-    "inclination": 97.6,
-    "totalSatellites": 10,
-    "geometryPlanes": 1,
-    "raanFirstPlane": 0.0,
-    "ltanHours": 10.5,
-    "phasing": 0,
-    "phasingOffsetFirstSatellite": 0.0,
-    "fixedInPlaneLinks": false,
-    "ringTerminals": null,
-    "sat": {
-     "platform_micro_vibrations": 1.0,
-     "node_failure": 0.0,
-     "payload": {
-      "terminal_list": [
-       {
-        "type": "LCT80",
-        "orientation": {
-         "variant": "predefined",
-         "direction": "down (nadir direction)",
-         "minElevationCone": 3.0
-        }
-       },
-       {
-        "type": "LCT80",
-        "orientation": {
-         "variant": "predefined",
-         "direction": "down (nadir direction)",
-         "minElevationCone": 3.0
-        }
-       },
-       {
-        "type": "LCT80",
-        "orientation": {
-         "variant": "predefined",
-         "direction": "down (nadir direction)",
-         "minElevationCone": 3.0
-        }
-       },
-       {
-        "type": "LCT80",
-        "orientation": {
-         "variant": "predefined",
-         "direction": "down (nadir direction)",
-         "minElevationCone": 3.0
-        }
-       }
-      ]
-shal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ 
+The Hague: 
+
+2028-07-01 08:51:30 | CIRC_00550_098_079.0_338.3 |     920.0 |  +34° |     180s
+2028-07-01 10:18:00 | CIRC_00550_098_079.0_374.3 |    1000.0 |  +30° |      90s
+
+  2028-07-01 22:06:30 | CIRC_00550_098_079.0_302.3 |     960.0 |  +32° |     120s
+  2028-07-01 23:33:00 | CIRC_00550_098_079.0_338.3 |     940.0 |  +33° |      30s
+
+Oberpfaff: 
+
+028-07-01 08:31:30 | CIRC_00550_098_079.0_410.3 |     900.0 |  +34° |     180s
+   2028-07-01 09:49:00 | CIRC_00550_098_079.0_122.3 |    1000.0 |  +30° |      30s
+   2028-07-01 21:38:30 | CIRC_00550_098_079.0_410.3 |     950.0 |  +32° |     120s
+    2028-07-01 22:56:00 | CIRC_00550_098_079.0_122.3 |     950.0 |  +32° |      30s
+
+counted with Elevation > 30
+
