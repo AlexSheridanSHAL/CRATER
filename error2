@@ -1,0 +1,204 @@
+
+shal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ find . -name "run_toolchain.sh" -exec cat {} +
+#!/bin/bash
+
+set -o errexit
+set -o nounset
+set -o pipefail
+#set -o xtrace
+
+# increase ulimit (it will be around 6mb on ubuntu)
+ulimit -S -s unlimited
+
+readonly PROGNAME=$(basename $0)
+die () {
+  echo "${PROGNAME}: ${1:-"Unknown Error, Abort."}" 1>&2
+  exit 1
+}
+# dir of script folder
+readonly DIR=$( cd "$( dirname "$0" )" && pwd )
+
+USAGE="Usage: $PROGNAME [-d <directory>] <scenario-name> | <scenario path> [<tag>]"
+if [ "$#" -gt 3 ]; then echo $USAGE; exit 1; fi
+
+pushd "${DIR}" > /dev/null || die "$LINENO: error change directory to '${DIR}'"
+
+# (re)-create if not existing yet
+test -L scenarios || ln --relative --symbolic config/files/scenarios/ scenarios || die "$LINENO: error linking scenarios/ folder to ."
+
+if [ "$#" -lt 1 ]; then
+  echo "please provide a scenario name as argument, e.g. '$PROGNAME geo_ivory_3sats' or '$PROGNAME scenarios/geo_ivory_3sats.json'. The following scenarios can be selected:";
+  for file in ${DIR}/config/files/scenarios/*.json; do echo " - $(basename ${file} .json)"; done
+  exit 1;
+fi
+
+CUSTOM_WORKFOLDER=""
+if [ "${1}" = "-d" ]; then
+  if [ "$#" -lt 3 ]; then echo $USAGE; exit 1; fi
+  shift
+
+  CUSTOM_WORKFOLDER="${1}"
+  shift
+fi
+
+readonly SCENARIO="$(basename ${1} .json)"
+shift
+
+# takes the scenario config and the global database and drops them into the work-folder
+config_preprocessing ()
+{
+  workfolder="$1"
+  local scenario_json="${DIR}/config/files/scenarios/${SCENARIO}.json"
+
+  # resolve names in config that start with 'constellation name', 'plane id' and 'id of sat in plane' into ONUDRON's `CIRC_` nomenclature.
+  # two inputs: scenario and config
+  # two outputs: preprocessed scenario and full merged config scenario with index (for pep)
+  python3 ${DIR}/toolchain/preprocess/preprocess.py "${scenario_json}" "${DIR}/config/files/config.json" \
+    "${workfolder}/scenario_preprocessed.json" "${workfolder}/scenario_config_plus_idx.json" || die "$LINENO: Error preprocessing '${scenario_json}'"
+
+  cp "${DIR}/config/files/config.json" "${workfolder}/" || die "$LINENO: error copying config json"
+}
+
+# run a particular step and report basic statistics
+run_step ()
+{
+    local name="$1"
+    local cmd=( "${@:2}" )
+    local format=$(cat <<EOF
+Done running $name. Took %E
+Resource usage:
+     %U user; %S system; %P CPU; (%Xk text; %Dk data; %Mk max) mem
+     %I inputs; %O outputs; (%F major + %R minor) pagefaults; %W swaps
+EOF
+)
+    command time --format="$format" "${cmd[@]}"
+}
+
+# add time stamp
+ts ()
+{
+    while IFS= read -r line; do
+        printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$line";
+    done
+}
+
+# wrapper for onudron script
+run_onudron ()
+{
+  workfolder="$1"
+  run_step ONUDRON ./toolchain/run_onudron.sh "${workfolder}" || return 1
+}
+
+# wrapper for link assessment script
+run_link_assessment ()
+{
+  workfolder="$1"
+  run_step "link assessment" ./toolchain/run_link_assessment.sh "${workfolder}" || return 1
+}
+
+run_link_refinement ()
+{
+  workfolder="$1"
+  run_step "link refinement" ./toolchain/run_link_refinement.sh "${workfolder}" || return 1
+}
+
+run_topology_ncc ()
+{
+  workfolder="$1"
+  run_step "topology NCC" ./toolchain/run_topology_ncc.sh "${workfolder}" || return 1
+}
+
+run_postprocessing ()
+{
+  workfolder="$1"
+  run_step "postprocessing" ./toolchain/run_postprocessing.sh "${workfolder}" || return 1
+}
+
+# runs all tool-chain programs
+run() {
+
+  workfolder="$1"
+
+  config_preprocessing "${workfolder}" || die "$LINENO: error preprocessing config for scenario '${SCENARIO}'"
+
+  run_onudron "${workfolder}" || die "$LINENO: error running ONUDRON"
+
+  run_link_assessment "${workfolder}" || die "$LINENO: error running link characterisation (assessment of link margin)"
+
+  run_topology_ncc "${workfolder}" || die "$LINENO: error running Topology NCC"
+
+  run_link_refinement "${workfolder}" || die "$LINENO: error running link refinement (CEM+PEP)"
+
+  run_postprocessing "${workfolder}" || die "$LINENO: error running postprocessing"
+}
+
+sanity_check() {
+
+  command -v jq >/dev/null || die "$LINENO: no jq utility. Execute in hydration container."
+  # at least one OGSL per time stamp
+  local count=0
+  for file in "${workfolder}"/topology_ncc/results/Lightpath*.json; do 
+    jq -e '.edges | any(.[], (.source_type == "sat" and .destination_type == "gs") or (.source_type == "gs" and .destination_type == "sat"))' "$file" &> /dev/null || let count="count+1"
+  done
+
+  if [ $count -gt 0 ]; then
+    echo "WARNING: during $count time stamps, no GSL exists (disconnected space and ground sub-graphs)."
+  else
+    echo "Space and ground sub-graphs are connected during all time-stamps (at least one GSL is always available)."
+  fi
+
+  # maximum error rate. Warn if errors > 1%
+  local count=0
+  local threshold=0.01
+  for file in "${workfolder}"/link_refinement/Lightpath*.json; do 
+    count=$(( $count + $(jq '[.edges[] | .characteristics | .source_to_destination.errors.per, .destination_to_source.errors.per | select(. > 0.01)] | length' "$file") ))
+  done
+  if [ $count -gt 0 ]; then
+    echo -n "WARNING: a total of $count link directions (up/down) exceed a critical packet error rate of ${threshold}. The maximum error rate seen is: "
+    # use grep here. Slightly brittle, but efficient for GB of results (jq would need loading files into memory to process this).
+    grep -hoP '"per":\K[0-9\.]+' "${workfolder}"/link_refinement/Lightpath*.json | sort -n | tail -n1
+
+  fi
+
+}
+
+main() {
+  source utils/simtb.source || die "$LINENO: error loading script library utils/simtb.source"
+  test -f "${DIR}/config/files/scenarios/${SCENARIO}.json" || die "$LINENO: no such scenario '${SCENARIO}.json' in '${DIR}/config/files/scenarios/'"
+
+  if [ -n "${CUSTOM_WORKFOLDER}" ]; then
+    local workfolder="${CUSTOM_WORKFOLDER}"
+    mkdir -p "${workfolder}"
+  else
+    local tag="$(git show --oneline -s | cut -d' ' -f1)"
+    [ -n "${1:-}" ] && tag="${tag}_${1:-}"
+    local dir='work'
+    mkdir -p "${dir}" || die "$LINENO: error creating directory '${dir}'"
+
+    local workfolder="${dir}/$(new_run_folder "${SCENARIO}" "${tag}")" || die "$LINENO: error forming folder name for run data"
+  fi
+
+  if [ -z "$CUSTOM_WORKFOLDER" ]; then
+    # will fail if exists already
+    mkdir --verbose "${workfolder}" || die "$LINENO: error creating '${workfolder}'"
+    ln --no-target-directory --force --relative --symbolic "${workfolder}" "${dir}/running" || echo "Warning: $LINENO: Couldn't link current workfolder to 'running'" 1>&2
+  fi
+
+  run "${workfolder}" 2>&1 | ts | tee "${workfolder}/run.log" || die "$LINENO: error running hydron toolchain"
+
+  if [ -z "$CUSTOM_WORKFOLDER" ]; then
+    ln --no-target-directory --force --relative --symbolic "${workfolder}" "${dir}/latest" || echo "Warning: $LINENO: Couldn't link current workfolder to 'latest'" 1>&2
+    unlink "${dir}/running" || echo "Warning: $LINENO: couldn't remove 'running' link"
+  fi
+
+  sanity_check | ts | tee -a "${workfolder}/run.log" || die "$LINENO: error running sanity check"
+  # find topology islands in space (if any). Allowed to fail.
+  eval "${DIR}"/utils/island_analysis.sh "${workfolder}" | ts | tee -a "${workfolder}/run.log" || echo "Toolchain completed successfully (but topology is imperfect)."
+
+  # show post result summary (allowed to fail)
+  eval "${DIR}"/utils/toolchain-perfo-from-log.sh "${workfolder}" | ts | tee -a "${workfolder}/run.log" || echo "Toolchain completed successfully (but post results not available)."
+}
+
+main "$@"
+shal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ 
+
