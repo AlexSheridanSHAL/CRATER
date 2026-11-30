@@ -1,0 +1,119 @@
+hal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ cat utils/simtb.source config/generation_scripts/scenarios/generate_leo_kep_*.py
+# usage: source "<this file>"
+
+#####################
+# SimTB Environment #
+#####################
+
+export TOOLCHAIN="$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")"
+
+export PYTHONPATH="${TOOLCHAIN}/config/datamodel:${PYTHONPATH:-}"
+export PYTHONPATH="${TOOLCHAIN}/toolchain/link_characterisation:${PYTHONPATH}"
+
+export PYTHONOPTIMIZE=x
+
+#####################
+# Utility functions #
+#####################
+
+# similar to die, but 'return nonzero' instead of exit
+# however, the return will return the `fail` function -- I don't see a way to also return the callee without loosing
+# the back-trace. Hence, the function is to be used as
+# cmd || fail "$LINENO: error description" || return
+fail () {
+  echo "${BASH_SOURCE[0]}: ${1:-"Unknown Error, Abort."}" 1>&2
+  return 1
+}
+
+new_run_folder () {
+
+  local DATE_FORMAT="%Y-%m-%d_%H%M%S"
+  local scenario="${1}"
+  # optional tag $2
+
+  if [ -z "${2:-}" ]; then
+    echo "${scenario}_$(date +${DATE_FORMAT})"
+  else
+    echo "${scenario}_$(date +${DATE_FORMAT})_${2}"
+  fi
+
+}
+
+hydron_gui_start () {
+  [ -z "$1" ] && echo "Usage: start_hydron_gui path/to/tool-chain/repo" && return 1
+
+  WORKDIR="$(realpath $1/gui)"
+  SESSION="hydron_gui"
+
+  tmux kill-session -t hydron_gui &> /dev/null
+
+  tmux new-session -d -s $SESSION
+  tmux split-window -v -t $SESSION:0.0
+  ## Config GUI
+  tmux send-keys -t $SESSION:0.0 " cd $WORKDIR/config/bin && node main.js" Enter
+  ## Visualisation GUI
+  tmux send-keys -t $SESSION:0.1 " cd $WORKDIR/visualization/bin && node main.js" Enter
+
+  echo "Hydron GUI started. View at http://localhost:8000 and http://localhost:8001"
+}
+
+hydron_gui_stop () {
+  tmux kill-session -t hydron_gui
+}
+
+hydron_gui_logs () {
+  tmux attach -t hydron_gui
+}
+
+run_log_stats () {
+  date_diff () {
+    local first_ts="$1"
+    local last_ts="$2"
+    local first_s="$(date --date "$first_ts" +%s%N)"
+    local last_s="$(date --date "$last_ts" +%s%N)"
+    local diff_s="$(bc <<< "scale=3; ($last_s - $first_s) / 1000000000")"
+    if (( $(echo "$diff_s > 86400" | bc -l) )); then
+        local diff_days="$(bc <<< "$diff_s / 86400")"
+        echo -n "$diff_days days and "
+        diff_s=$(bc <<< "$diff_s - $diff_days * 86400" )
+    fi
+
+    echo "$(date -d@"$diff_s" -u '+%H:%M:%S')"
+  }
+
+  get_ts () {
+    echo "$1" | cut -d" " -f 1-2 | tr -d '[' | tr -d ']'
+  }
+
+  file="$1"
+  if [ ! -f "$file" ]; then echo "Usage: run_log_stats <path/to/run.log>"; return 1; fi
+  log="$(head -n 1 "$1"; grep Done -A 3 < "$file")"
+
+  first_ts="$(get_ts "$(head -n 1 <<< "$log")")"
+  last_ts="$(get_ts "$(tail -n 1 <<< "$log")")"
+
+  mem_vals="$(grep mem <<< "$log" | sed 's/.* \([0-9]*\)k max.*/\1/')"
+  mem_vals_mb="$(xargs -I {} echo "({} / 1000)" <<< "$mem_vals" | bc | xargs -I {} echo {}MB)"
+  mem_max="$(sort -h <<< "$mem_vals_mb" | tail -n 1)"
+
+  times="$(grep Took <<< "$log" | sed 's/.* Took \(.*\)$/\1/')"
+
+  echo "Start: $first_ts"
+  echo "End: $last_ts"
+  echo "Max mem: $mem_max"
+  echo "Total time: $(date_diff "$first_ts" "$last_ts")"
+
+  steps="$(echo -e "ONUDRON\nlink assessment\ntopology NCC\nlink refinement\npostprocessing")"
+
+  seq 1 5 | while read -r i; do
+    echo
+    sed "$i"'!d' <<< "$steps"
+    echo -n "Max mem: "
+    sed "$i"'!d' <<< "$mem_vals_mb"
+    echo -n "Took: "
+    sed "$i"'!d' <<< "$times"
+  done
+}
+cat: 'config/generation_scripts/scenarios/generate_leo_kep_*.py': No such file or directory
+shal160@HydronUbuntu:~/Hydron/Sim/tool-chain$ 
+
